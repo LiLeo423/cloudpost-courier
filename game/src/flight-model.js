@@ -49,6 +49,8 @@ function createPlane() {
       this.crashed = false;
       this.shake = 0;
       this._extraVy = 0;
+      this._smPitch = 0;
+      this._smRoll = 0;
       this._stopReported = false;
       this.events = [];
     },
@@ -82,20 +84,44 @@ function createPlane() {
       }
 
       // --- attitude --------------------------------------------------------
+      // Shape the stick before it reaches the airframe: a fast attack and
+      // a slower release, plus a little expo, so a full-deflection key tap
+      // does not snap the nose and wings around (standard sim practice).
+      const kAtk = 1 - Math.exp(-dt / 0.07);
+      const kRel = 1 - Math.exp(-dt / 0.11);
+      this._smPitch += (ctl.pitch - this._smPitch) *
+        (Math.abs(ctl.pitch) > Math.abs(this._smPitch) ? kAtk : kRel);
+      this._smRoll += (ctl.roll - this._smRoll) *
+        (Math.abs(ctl.roll) > Math.abs(this._smRoll) ? kAtk : kRel);
+      const cmdPitch = this._smPitch * (0.8 + 0.2 * Math.abs(this._smPitch));
+      const cmdRoll = this._smRoll * (0.8 + 0.2 * Math.abs(this._smRoll));
+
       const authority = Math.max(0.25, Math.min(1, this.speed / 18));
       if (this.onGround && this.speed < 12) {
         this.pitch = Math.max(0, this.pitch - 1.4 * dt); // the nose rests
       } else {
-        this.pitch += ctl.pitch * 0.85 * dt * authority;
+        this.pitch += cmdPitch * 0.85 * dt * authority;
         // Trimmed for a gentle cruise: hands off, she settles near level.
-        if (Math.abs(ctl.pitch) < 0.05 && !this.onGround) {
+        if (Math.abs(cmdPitch) < 0.05 && !this.onGround) {
           this.pitch += (0.05 - this.pitch) * 0.4 * dt;
         }
       }
       this.pitch = Math.max(-0.5, Math.min(0.55, this.pitch));
 
-      this.roll += ctl.roll * 1.7 * dt;
-      if (Math.abs(ctl.roll) < 0.05) this.roll -= this.roll * 1.15 * dt; // she settles level
+      if (this.onGround) {
+        // On the gear the wings stay level: roll input does nothing here,
+        // any bank is damped straight back out.
+        this.roll -= this.roll * Math.min(1, 10 * dt);
+      } else {
+        this.roll += cmdRoll * 1.7 * dt;
+        // Dihedral stability: a light plane's wings gently level
+        // themselves, always — strongly hands-off, weakly against a held
+        // input — so in level flight she settles straight instead of
+        // rocking from bank to bank, and a leftover bank bleeds away
+        // instead of winding into a turn.
+        const levelRate = Math.abs(cmdRoll) < 0.05 ? 1.15 : 0.3;
+        this.roll -= this.roll * levelRate * dt;
+      }
       this.roll = Math.max(-1.15, Math.min(1.15, this.roll));
 
       const lift = Math.max(0, Math.min(1.1, (this.speed - 5) / (STALL_SPEED - 5)));
@@ -103,7 +129,7 @@ function createPlane() {
         (9.81 * Math.tan(this.roll) / Math.max(this.speed, 11)) * Math.min(lift, 1) +
         ctl.rudder * 0.16 * authority;
       if (!this.onGround) this.heading += turnRate * dt;
-      else this.heading += (ctl.rudder * 0.5 + ctl.roll * 0.22) * dt * Math.min(1, this.speed / 9);
+      else this.heading += (ctl.rudder * 0.5) * dt * Math.min(1, this.speed / 9); // ground steering is rudder only
 
       // --- speed -----------------------------------------------------------
       const drag = 0.0016 * this.speed * this.speed + 0.85;

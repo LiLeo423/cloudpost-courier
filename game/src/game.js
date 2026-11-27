@@ -73,6 +73,7 @@ const Game = {
   startMission(index) {
     this.mission = Mission.create(index);
     this.plane.reset(this.mission.def.fuel);
+    Camera.snap(this.plane);
     this.state = 'flying';
     document.getElementById('title-screen').style.display = 'none';
     this.showMessage(this.mission.def.name, 2400);
@@ -96,13 +97,7 @@ const Game = {
     if (s.speed !== undefined) p.speed = s.speed;
     if (s.throttle !== undefined) p.throttle = s.throttle;
     p.onGround = false;
-    Camera.yaw = p.heading;
-    Camera.pitch = p.pitch * 0.72;
-    Camera.pos = {
-      x: p.pos.x - Math.sin(p.heading) * 10.5,
-      y: p.pos.y + 3.1,
-      z: p.pos.z + Math.cos(p.heading) * 10.5,
-    };
+    Camera.snap(p);
   },
 
   showMessage(text, ms) {

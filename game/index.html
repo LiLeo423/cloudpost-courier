@@ -46,12 +46,25 @@
     font-size: 30px; letter-spacing: 2px; color: #f6d47c; text-shadow: 0 2px 14px rgba(0,0,0,.8);
     pointer-events: none; opacity: 0; transition: opacity .3s; text-align: center; font-variant: small-caps;
   }
+  .thr-btn {
+    position: fixed; bottom: 168px; z-index: 8; width: 78px; height: 78px; border-radius: 50%;
+    background: rgba(20,40,62,.55); border: 1.5px solid #c8a24a; color: #f6d47c;
+    font-family: inherit; font-size: 15px; letter-spacing: 1px; display: none;
+    align-items: center; justify-content: center; touch-action: none;
+    user-select: none; -webkit-user-select: none;
+  }
+  #thr-down { left: 18px; }
+  #thr-up { right: 18px; }
+  @media (pointer: coarse) { .thr-btn { display: flex; } }
 </style>
 </head>
 <body>
 <canvas id="game-canvas" width="1280" height="800"></canvas>
 
 <div id="flight-message"></div>
+
+<button class="thr-btn" id="thr-down">THR −</button>
+<button class="thr-btn" id="thr-up">THR +</button>
 
 <div id="title-screen">
   <div id="title-card">
@@ -65,7 +78,8 @@
     <button id="start-btn">Start engine</button>
     <p class="controls">
       <b>W</b>/<b>S</b> throttle &nbsp; <b>↓</b> climb &nbsp; <b>↑</b> descend &nbsp; <b>←</b><b>→</b> bank &nbsp;
-      <b>A</b>/<b>D</b> rudder &nbsp; <b>B</b> brake &nbsp; <b>P</b> pause &nbsp; <b>M</b> mute &nbsp; mouse steers too
+      <b>A</b>/<b>D</b> rudder &nbsp; <b>B</b> brake &nbsp; <b>P</b> pause &nbsp; <b>M</b> mute &nbsp; mouse steers too<br>
+      touch: hold <b>THR +</b> to take off, drag on the sky to steer
     </p>
   </div>
 </div>
@@ -79,5 +93,21 @@
 <script src="src/hud.js"></script>
 <script src="src/missions.js"></script>
 <script src="src/game.js"></script>
+<script>
+  // Touch throttle: hold THR + / THR - (buttons show on touch devices only).
+  (function () {
+    const bind = (id, field) => {
+      const el = document.getElementById(id);
+      const on = (e) => { e.preventDefault(); Input[field] = true; };
+      const off = (e) => { e.preventDefault(); Input[field] = false; };
+      el.addEventListener('pointerdown', on);
+      el.addEventListener('pointerup', off);
+      el.addEventListener('pointercancel', off);
+      el.addEventListener('pointerleave', off);
+    };
+    bind('thr-up', 'throttleUp');
+    bind('thr-down', 'throttleDown');
+  })();
+</script>
 </body>
 </html>

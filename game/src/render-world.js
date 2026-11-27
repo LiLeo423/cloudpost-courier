@@ -12,17 +12,17 @@ const SKIES = {
   day: {
     top: '#2e6cb5', mid: '#7db3dd', horizon: '#d9ecf7', fog: '#d9ecf7',
     sun: '#fff2c0', sunDir: { x: -0.45, y: 0.62, z: -0.64 }, cloud: '#ffffff',
-    tint: null, tintAmt: 0,
+    tint: null, tintAmt: 0, sunGlare: 0.95,
   },
   storm: {
     top: '#4c5a68', mid: '#84919d', horizon: '#c9ced1', fog: '#c9ced1',
     sun: '#e6e1cd', sunDir: { x: -0.3, y: 0.4, z: -0.86 }, cloud: '#dde2e6',
-    tint: '#5a6068', tintAmt: 0.28,
+    tint: '#5a6068', tintAmt: 0.28, sunGlare: 0.1,
   },
   dusk: {
     top: '#25315f', mid: '#71456e', horizon: '#f49a52', fog: '#cf8850',
     sun: '#ff9448', sunDir: { x: -0.88, y: 0.1, z: -0.3 }, cloud: '#f7c8a0',
-    tint: '#40260f', tintAmt: 0.16,
+    tint: '#40260f', tintAmt: 0.16, sunGlare: 0.85,
   },
 };
 
@@ -63,6 +63,7 @@ const Camera = {
   pos: { x: 0, y: 20, z: 430 },
   yaw: 0,
   pitch: 0,
+  rollFollow: 0,
   fwd: { x: 0, y: 0, z: -1 },
   right: { x: 1, y: 0, z: 0 },
   up: { x: 0, y: 1, z: 0 },
@@ -116,9 +117,13 @@ const Camera = {
       y: right.z * this.fwd.x - right.x * this.fwd.z,
       z: right.x * this.fwd.y - right.y * this.fwd.x,
     };
-    // Lean the horizon a little with the plane's bank, so turns feel flown.
+    // Lean the horizon with a lagged slice of the plane's bank, so turns
+    // feel flown; following the full roll instantly is a known
+    // motion-sickness trap in chase cameras, so this takes 25% and lags.
+    const rollTarget = (!orbiting && plane) ? -plane.roll * 0.2 : 0;
+    this.rollFollow += (rollTarget - this.rollFollow) * (1 - Math.exp(-dt / 0.45));
     if (!orbiting && plane) {
-      const a = -plane.roll * 0.38;
+      const a = this.rollFollow;
       const ca = Math.cos(a);
       const sa = Math.sin(a);
       const nr = {
@@ -151,6 +156,64 @@ const Camera = {
       z: cz,
       scale: this.f / cz,
     };
+  },
+
+  // Camera-space coordinates of a world point.
+  toCam(p) {
+    const dx = p.x - this.pos.x;
+    const dy = p.y - this.pos.y;
+    const dz = p.z - this.pos.z;
+    return {
+      x: dx * this.right.x + dy * this.right.y + dz * this.right.z,
+      y: dx * this.up.x + dy * this.up.y + dz * this.up.z,
+      z: dx * this.fwd.x + dy * this.fwd.y + dz * this.fwd.z,
+    };
+  },
+
+  // Project a world-space polygon, clipped against the near plane, so a
+  // ground quad that straddles the camera still draws its visible part
+  // instead of vanishing (a hole in the world) or smearing across the
+  // screen. Returns screen points, possibly an empty array.
+  projectPoly(pts) {
+    const NEAR = 0.6;
+    const poly = pts.map((p) => this.toCam(p));
+    const out = [];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      const ain = a.z >= NEAR;
+      const bin = b.z >= NEAR;
+      if (ain) out.push(a);
+      if (ain !== bin) {
+        const t = (NEAR - a.z) / (b.z - a.z);
+        out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: NEAR });
+      }
+    }
+    return out.map((c) => ({
+      x: this.w / 2 + (c.x * this.f) / c.z,
+      y: this.h / 2 - (c.y * this.f) / c.z,
+      z: c.z,
+      scale: this.f / c.z,
+    }));
+  },
+
+  // Jump straight to the chase position (used when a sortie starts, so
+  // the view does not swing in from wherever the title orbit left it).
+  snap(plane) {
+    this.yaw = plane.heading;
+    this.pitch = plane.pitch * 0.72;
+    const back = {
+      x: Math.sin(this.yaw) * Math.cos(this.pitch * 0.55),
+      y: Math.sin(this.pitch * 0.55),
+      z: -Math.cos(this.yaw) * Math.cos(this.pitch * 0.55),
+    };
+    this.pos = {
+      x: plane.pos.x - back.x * 10.5,
+      y: plane.pos.y - back.y * 10.5 + 2.7,
+      z: plane.pos.z - back.z * 10.5,
+    };
+    const minY = World.heightAt(this.pos.x, this.pos.z) + 2.2;
+    if (this.pos.y < minY) this.pos.y = minY;
   },
 };
 
@@ -194,9 +257,13 @@ const WorldRenderer = {
       rg.addColorStop(0.25, pal.sun + 'cc');
       rg.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = rg;
+      // An overcast sky barely shows the sun: the palette says how much
+      // glare gets through (a storm sky must not wear a bright smudge).
+      ctx.globalAlpha = pal.sunGlare !== undefined ? pal.sunGlare : 1;
       ctx.beginPath();
       ctx.arc(sunP.x, sunP.y, r, 0, Math.PI * 2);
       ctx.fill();
+      ctx.globalAlpha = 1;
     }
 
     // Clouds: soft triple-ellipses drifting slowly east.
@@ -205,9 +272,11 @@ const WorldRenderer = {
       const p = Camera.project({ x, y: c.y, z: c.z });
       if (!p || p.z > 4200) continue;
       const r = c.r * p.scale;
-      if (r < 3) continue;
+      // Far-off clouds shrink to stray dots on the horizon; fade them out
+      // instead of letting them read as specks on the glass.
+      if (r < 9) continue;
       ctx.fillStyle = pal.cloud;
-      ctx.globalAlpha = 0.5 + c.shade * 0.3;
+      ctx.globalAlpha = (0.5 + c.shade * 0.3) * Math.min(1, r / 42);
       for (const [ox, oy, s] of [[0, 0, 1], [-0.55, 0.12, 0.66], [0.55, 0.1, 0.72]]) {
         ctx.beginPath();
         ctx.ellipse(p.x + ox * r, p.y + oy * r * 0.4, r * s, r * 0.34 * s, 0, 0, Math.PI * 2);
@@ -217,60 +286,205 @@ const WorldRenderer = {
     ctx.globalAlpha = 1;
   },
 
+  // The ground never changes, so everything about it that does not
+  // depend on the camera is computed once and cached: heights on a 50 m
+  // lattice, and the lit base colour of every 50 m sub-cell (and of the
+  // 100 m cells used far away). Per frame the renderer only projects,
+  // tints and fogs — the full typeAt/heightAt rebuild was the stutter.
+  _hLat: new Map(),
+  _subCol: new Map(),
+  _cellCol: new Map(),
+
+  _latH(gx, gz) {
+    const k = gx + ',' + gz;
+    let v = this._hLat.get(k);
+    if (v === undefined) {
+      v = World.heightAt(gx * 50, gz * 50);
+      this._hLat.set(k, v);
+    }
+    return v;
+  },
+
+  _groundBase(kind, patch, hC, hE) {
+    let base;
+    switch (kind) {
+      case 'water': base = '#2f6f9f'; break;
+      case 'forest': base = '#3e6d34'; break;
+      case 'runway': base = '#5c5f63'; break;
+      case 'town': base = '#9a8a72'; break;
+      case 'rock': base = '#7d7468'; break;
+      case 'snow': base = '#edf1f2'; break;
+      default: base = FIELD_COLORS[patch % FIELD_COLORS.length];
+    }
+    const light = Math.max(0.88, Math.min(1.05, 0.97 + (hC - hE) * 0.005));
+    return shadeHex(base, light);
+  },
+
+  // One 50 m sub-cell (indices in 50 m units): lit base colour + the four
+  // corner heights (flat for water).
+  _sub(ix, iz) {
+    const k = ix + ',' + iz;
+    let s = this._subCol.get(k);
+    if (s) return s;
+    const x0 = ix * 50;
+    const z0 = iz * 50;
+    const type = World.typeAt(x0 + 25, z0 + 25);
+    const water = type.kind === 'water';
+    const ys = water
+      ? [2.3, 2.3, 2.3, 2.3]
+      : [
+          this._latH(ix, iz),
+          this._latH(ix + 1, iz),
+          this._latH(ix + 1, iz + 1),
+          this._latH(ix, iz + 1),
+        ];
+    const hC = water ? 2.3 : World.heightAt(x0 + 25, z0 + 25);
+    const hE = water ? 2.3 : World.heightAt(x0 + 75, z0 + 25);
+    s = { base: this._groundBase(type.kind, type.patch, hC, hE), ys, water };
+    this._subCol.set(k, s);
+    return s;
+  },
+
+  // Mean of the lit base colours of a list of cached cells. A far cell
+  // takes the average of the fine cells it covers, so its colour is a
+  // function of the ground itself — it cannot flip hue when the detail
+  // band changes underneath it.
+  _avgBase(list) {
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    for (const s of list) {
+      const c = hexRgb(s.base);
+      r += c[0];
+      g += c[1];
+      b += c[2];
+    }
+    const n = list.length;
+    return `rgb(${Math.round(r / n)},${Math.round(g / n)},${Math.round(b / n)})`;
+  },
+
+  // One 100 m cell (indices in 100 m units), for the far field.
+  _cell(ix, iz) {
+    const k = ix + ',' + iz;
+    let s = this._cellCol.get(k);
+    if (s) return s;
+    const x0 = ix * 100;
+    const z0 = iz * 100;
+    const type = World.typeAt(x0 + 50, z0 + 50);
+    const water = type.kind === 'water';
+    const base = this._avgBase([
+      this._sub(2 * ix, 2 * iz),
+      this._sub(2 * ix + 1, 2 * iz),
+      this._sub(2 * ix, 2 * iz + 1),
+      this._sub(2 * ix + 1, 2 * iz + 1),
+    ]);
+    s = { base, water };
+    this._cellCol.set(k, s);
+    return s;
+  },
+
+  // One 200 m cell (indices in 200 m units), for the far rim.
+  _cell2(ix, iz) {
+    const k = ix + ',' + iz;
+    let s = this._cellCol.get('f' + k);
+    if (s) return s;
+    const x0 = ix * 200;
+    const z0 = iz * 200;
+    const type = World.typeAt(x0 + 100, z0 + 100);
+    const water = type.kind === 'water';
+    const base = this._avgBase([
+      this._cell(2 * ix, 2 * iz),
+      this._cell(2 * ix + 1, 2 * iz),
+      this._cell(2 * ix, 2 * iz + 1),
+      this._cell(2 * ix + 1, 2 * iz + 1),
+    ]);
+    s = { base, water };
+    this._cellCol.set('f' + k, s);
+    return s;
+  },
+
   _terrain(ctx, pal, plane) {
     const CELL = 100;
     const RADIUS = 25;
+    const NEAR = 1000; // inside this range the ground is drawn at 50 m
+    const MID = 2120; // past this, 200 m cells take over (fog country)
     const cx0 = Math.floor(plane.pos.x / CELL);
     const cz0 = Math.floor(plane.pos.z / CELL);
-    const quads = [];
+    const pieces = [];
     for (let ix = cx0 - RADIUS; ix < cx0 + RADIUS; ix++) {
       for (let iz = cz0 - RADIUS; iz < cz0 + RADIUS; iz++) {
         const x0 = ix * CELL;
         const z0 = iz * CELL;
-        const cxp = x0 + CELL / 2;
-        const czp = z0 + CELL / 2;
-        const dx = cxp - Camera.pos.x;
-        const dz = czp - Camera.pos.z;
+        const dx = x0 + CELL / 2 - Camera.pos.x;
+        const dz = z0 + CELL / 2 - Camera.pos.z;
         const depth = Math.hypot(dx, dz);
-        if (depth > 3300) continue;
-        const type = World.typeAt(cxp, czp);
-        quads.push({ x0, z0, type, depth, cxp, czp });
+        if (depth >= MID) continue;
+        if (depth < NEAR) {
+          // Near the plane the ground is drawn in 50 m pieces, so colour
+          // and height follow the land (and the river's edge) closely
+          // instead of flipping in 100 m slabs as the view moves.
+          for (let sx = 0; sx < 2; sx++) {
+            for (let sz = 0; sz < 2; sz++) {
+              const s = this._sub(ix * 2 + sx, iz * 2 + sz);
+              pieces.push({
+                x: x0 + sx * 50, z: z0 + sz * 50, size: 50, ys: s.ys, base: s.base,
+                depth: Math.hypot(x0 + sx * 50 + 25 - Camera.pos.x, z0 + sz * 50 + 25 - Camera.pos.z),
+              });
+            }
+          }
+        } else {
+          const c = this._cell(ix, iz);
+          const ys = c.water
+            ? [2.3, 2.3, 2.3, 2.3]
+            : [
+                this._latH(ix * 2, iz * 2),
+                this._latH(ix * 2 + 2, iz * 2),
+                this._latH(ix * 2 + 2, iz * 2 + 2),
+                this._latH(ix * 2, iz * 2 + 2),
+              ];
+          pieces.push({ x: x0, z: z0, size: CELL, ys, base: c.base, depth });
+        }
       }
     }
-    quads.sort((a, b) => b.depth - a.depth);
-    for (const q of quads) {
-      const yBase = q.type.kind === 'water' ? 2.3 : null;
-      const corners = [
-        { x: q.x0, z: q.z0 },
-        { x: q.x0 + CELL, z: q.z0 },
-        { x: q.x0 + CELL, z: q.z0 + CELL },
-        { x: q.x0, z: q.z0 + CELL },
-      ].map((c) => {
-        const y = yBase !== null ? yBase : World.heightAt(c.x, c.z);
-        return Camera.project({ x: c.x, y, z: c.z });
-      });
-      if (corners.some((p) => !p)) continue;
-      let base;
-      switch (q.type.kind) {
-        case 'water': base = '#2f6f9f'; break;
-        case 'forest': base = '#3e6d34'; break;
-        case 'runway': base = '#5c5f63'; break;
-        case 'town': base = '#9a8a72'; break;
-        case 'rock': base = '#7d7468'; break;
-        case 'snow': base = '#edf1f2'; break;
-        default: base = FIELD_COLORS[q.type.patch % FIELD_COLORS.length];
+    // The far rim in 200 m cells: a quarter of the fills for country that
+    // is mostly fog and silhouette anyway.
+    const fx0 = Math.floor(plane.pos.x / 200);
+    const fz0 = Math.floor(plane.pos.z / 200);
+    for (let ix = fx0 - 17; ix < fx0 + 17; ix++) {
+      for (let iz = fz0 - 17; iz < fz0 + 17; iz++) {
+        const x0 = ix * 200;
+        const z0 = iz * 200;
+        const depth = Math.hypot(x0 + 100 - Camera.pos.x, z0 + 100 - Camera.pos.z);
+        if (depth < 2080 || depth > 3450) continue;
+        const c = this._cell2(ix, iz);
+        const ys = c.water
+          ? [2.3, 2.3, 2.3, 2.3]
+          : [
+              this._latH(ix * 4, iz * 4),
+              this._latH(ix * 4 + 4, iz * 4),
+              this._latH(ix * 4 + 4, iz * 4 + 4),
+              this._latH(ix * 4, iz * 4 + 4),
+            ];
+        pieces.push({ x: x0, z: z0, size: 200, ys, base: c.base, depth });
       }
-      const hC = yBase !== null ? 2.3 : World.heightAt(q.cxp, q.czp);
-      const hE = yBase !== null ? 2.3 : World.heightAt(q.cxp + 100, q.czp);
-      const light = Math.max(0.88, Math.min(1.05, 0.97 + (hC - hE) * 0.005));
-      let color = shadeHex(base, light);
+    }
+    pieces.sort((a, b) => b.depth - a.depth);
+    for (const q of pieces) {
+      const pts = Camera.projectPoly([
+        { x: q.x, y: q.ys[0], z: q.z },
+        { x: q.x + q.size, y: q.ys[1], z: q.z },
+        { x: q.x + q.size, y: q.ys[2], z: q.z + q.size },
+        { x: q.x, y: q.ys[3], z: q.z + q.size },
+      ]);
+      if (pts.length < 3) continue;
+      let color = q.base;
       if (pal.tintAmt) color = mixHex(color, pal.tint, pal.tintAmt);
       const fogT = Math.max(0, Math.min(1, (q.depth - 1500) / 2200)) * 0.5;
       if (fogT > 0.02) color = mixHex(color, pal.fog, fogT);
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.moveTo(corners[0].x, corners[0].y);
-      for (let i = 1; i < 4; i++) ctx.lineTo(corners[i].x, corners[i].y);
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
       ctx.closePath();
       ctx.fill();
     }
@@ -281,33 +495,33 @@ const WorldRenderer = {
     const y = R.height + 0.18;
     const hw = R.width / 2;
     const hl = R.length / 2;
-    const corners = [
+    const corners = Camera.projectPoly([
       { x: R.x - hw, y, z: R.z - hl },
       { x: R.x + hw, y, z: R.z - hl },
       { x: R.x + hw, y, z: R.z + hl },
       { x: R.x - hw, y, z: R.z + hl },
-    ].map((p) => Camera.project(p));
-    if (corners.some((p) => !p)) return;
+    ]);
+    if (corners.length < 3) return;
     ctx.fillStyle = pal.tintAmt ? mixHex('#4a4d52', pal.tint, pal.tintAmt) : '#4a4d52';
     ctx.beginPath();
     ctx.moveTo(corners[0].x, corners[0].y);
-    for (let i = 1; i < 4; i++) ctx.lineTo(corners[i].x, corners[i].y);
+    for (let i = 1; i < corners.length; i++) ctx.lineTo(corners[i].x, corners[i].y);
     ctx.closePath();
     ctx.fill();
 
     // Centreline dashes.
     ctx.fillStyle = 'rgba(240,240,235,0.85)';
     for (let z = -hl + 30; z < hl - 20; z += 62) {
-      const seg = [
+      const seg = Camera.projectPoly([
         { x: R.x - 0.7, y, z },
         { x: R.x + 0.7, y, z },
         { x: R.x + 0.7, y, z: z + 22 },
         { x: R.x - 0.7, y, z: z + 22 },
-      ].map((p) => Camera.project(p));
-      if (seg.some((p) => !p)) continue;
+      ]);
+      if (seg.length < 3) continue;
       ctx.beginPath();
       ctx.moveTo(seg[0].x, seg[0].y);
-      for (let i = 1; i < 4; i++) ctx.lineTo(seg[i].x, seg[i].y);
+      for (let i = 1; i < seg.length; i++) ctx.lineTo(seg[i].x, seg[i].y);
       ctx.closePath();
       ctx.fill();
     }
@@ -337,24 +551,36 @@ const WorldRenderer = {
     }
   },
 
-  _trees(ctx, pal, plane) {
-    const CELL = 60;
-    const RADIUS = 16;
-    const cx0 = Math.floor(plane.pos.x / CELL);
-    const cz0 = Math.floor(plane.pos.z / CELL);
-    const trees = [];
-    for (let ix = cx0 - RADIUS; ix < cx0 + RADIUS; ix++) {
-      for (let iz = cz0 - RADIUS; iz < cz0 + RADIUS; iz++) {
+  // The forest is fixed too: every tree's place, ground height and
+  // colour are worked out once, the first time the trees are drawn.
+  _treeList: null,
+
+  _treesInit() {
+    this._treeList = [];
+    for (let ix = -50; ix < 50; ix++) {
+      for (let iz = -50; iz < 50; iz++) {
         const t = World.treeAt(ix, iz);
         if (!t) continue;
-        const depth = Math.hypot(t.x - Camera.pos.x, t.z - Camera.pos.z);
-        if (depth > 1050) continue;
-        trees.push({ ...t, depth });
+        this._treeList.push({
+          x: t.x, z: t.z, size: t.size,
+          gy: World.heightAt(t.x, t.z),
+          col: shadeHex('#2f5d2a', 0.9 + (t.size - 0.8) * 0.2),
+        });
       }
     }
+  },
+
+  _trees(ctx, pal, plane) {
+    if (!this._treeList) this._treesInit();
+    const trees = [];
+    for (const t of this._treeList) {
+      const depth = Math.hypot(t.x - Camera.pos.x, t.z - Camera.pos.z);
+      if (depth > 1050) continue;
+      trees.push({ t, depth });
+    }
     trees.sort((a, b) => b.depth - a.depth);
-    for (const t of trees) {
-      const gy = World.heightAt(t.x, t.z);
+    for (const { t } of trees) {
+      const gy = t.gy;
       const base = Camera.project({ x: t.x, y: gy, z: t.z });
       if (!base) continue;
       const hgt = 8.5 * t.size;
@@ -363,7 +589,7 @@ const WorldRenderer = {
       if (!top || !mid) continue;
       const wBase = 3.4 * t.size * base.scale;
       const wMid = 2.2 * t.size * mid.scale;
-      let color = shadeHex('#2f5d2a', 0.9 + (t.size - 0.8) * 0.2);
+      let color = t.col;
       if (pal.tintAmt) color = mixHex(color, pal.tint, pal.tintAmt);
       ctx.fillStyle = color;
       ctx.beginPath();

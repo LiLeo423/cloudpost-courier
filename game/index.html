@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cloudpost Courier — a little mail-plane flight game</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #0b1622; overflow: hidden; }
+  body { font-family: Georgia, 'Times New Roman', serif; color: #f3e9d2; }
+  #game-canvas { display: block; width: 100vw; height: 100vh; }
+  #title-screen {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at 50% 35%, rgba(20,42,66,.25), rgba(5,10,18,.78));
+    z-index: 10;
+  }
+  #title-card {
+    max-width: 620px; width: calc(100vw - 48px); text-align: center;
+    background: rgba(10, 22, 36, .82); border: 1px solid #c8a24a; border-radius: 10px;
+    padding: 28px 34px 24px; box-shadow: 0 18px 60px rgba(0,0,0,.55);
+  }
+  #title-card h1 {
+    margin: 0 0 4px; font-size: 40px; letter-spacing: 3px; font-variant: small-caps;
+    color: #f6d47c; font-weight: normal;
+  }
+  #title-card .tagline { margin: 0 0 18px; font-style: italic; color: #bcd0e4; font-size: 15px; }
+  .mission-row { display: flex; gap: 10px; justify-content: center; margin-bottom: 16px; flex-wrap: wrap; }
+  .mission-btn {
+    font-family: inherit; cursor: pointer; text-align: left;
+    background: #14283e; color: #e8ddc0; border: 1px solid #5b7b9d; border-radius: 8px;
+    padding: 10px 14px; width: 178px; font-size: 14px; line-height: 1.35;
+  }
+  .mission-btn b { display: block; color: #f6d47c; font-size: 15px; margin-bottom: 2px; }
+  .mission-btn.selected { border-color: #f6d47c; background: #1d3857; box-shadow: 0 0 0 1px #f6d47c inset; }
+  #start-btn {
+    font-family: inherit; font-size: 19px; letter-spacing: 1px; cursor: pointer;
+    background: #c8a24a; color: #1c1503; border: none; border-radius: 8px; padding: 12px 38px;
+  }
+  #start-btn:hover { background: #e0ba58; }
+  .controls {
+    margin: 18px auto 0; font-size: 13px; color: #9fb6cc; line-height: 1.7; max-width: 520px;
+  }
+  .controls b { color: #e8ddc0; font-weight: normal; background: #1d3857; border: 1px solid #5b7b9d;
+    border-radius: 4px; padding: 0 6px; font-family: 'Courier New', monospace; font-size: 12px; }
+  #flight-message {
+    position: fixed; left: 50%; top: 14%; transform: translateX(-50%); z-index: 5;
+    font-size: 30px; letter-spacing: 2px; color: #f6d47c; text-shadow: 0 2px 14px rgba(0,0,0,.8);
+    pointer-events: none; opacity: 0; transition: opacity .3s; text-align: center; font-variant: small-caps;
+  }
+</style>
+</head>
+<body>
+<canvas id="game-canvas" width="1280" height="800"></canvas>
+
+<div id="flight-message"></div>
+
+<div id="title-screen">
+  <div id="title-card">
+    <h1>Cloudpost Courier</h1>
+    <p class="tagline">One little mail plane, one green valley, and the post must get through.</p>
+    <div class="mission-row">
+      <button class="mission-btn selected" data-mission="0"><b>1 · Valley Circuit</b>Learn the valley. Six rings, calm air, then bring her home.</button>
+      <button class="mission-btn" data-mission="1"><b>2 · Storm Post</b>Eight rings in a crosswind, and the fuel gauge is not joking.</button>
+      <button class="mission-btn" data-mission="2"><b>3 · Dusk Delivery</b>Five rings at last light, then a landing worth writing home about.</button>
+    </div>
+    <button id="start-btn">Start engine</button>
+    <p class="controls">
+      <b>W</b>/<b>S</b> throttle &nbsp; <b>↓</b> climb &nbsp; <b>↑</b> descend &nbsp; <b>←</b><b>→</b> bank &nbsp;
+      <b>A</b>/<b>D</b> rudder &nbsp; <b>B</b> brake &nbsp; <b>P</b> pause &nbsp; <b>M</b> mute &nbsp; mouse steers too
+    </p>
+  </div>
+</div>
+
+<script src="src/input.js"></script>
+<script src="src/audio.js"></script>
+<script src="src/terrain.js"></script>
+<script src="src/flight-model.js"></script>
+<script src="src/render-world.js"></script>
+<script src="src/render-plane.js"></script>
+<script src="src/hud.js"></script>
+<script src="src/missions.js"></script>
+<script src="src/game.js"></script>
+</body>
+</html>
